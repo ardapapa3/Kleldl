@@ -9,8 +9,11 @@ import com.aisketch.drawing.ai.ImageAnalysisManager
 import com.aisketch.drawing.ai.KeyValidation
 import com.aisketch.drawing.ai.MiniJson
 import com.aisketch.drawing.ai.ModelSelector
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -27,31 +30,24 @@ class GeminiApiManagerTest {
 
     private class Req(val method: String, val path: String, val query: String?, val key: String?, val body: String)
 
-    private lateinit var server: HttpServer
+    private lateinit var server: MiniServer
     private val seen = CopyOnWriteArrayList<Req>()
     @Volatile private var handler: (Req) -> Pair<Int, String> = { Pair(404, "{}") }
 
     private fun api(online: Boolean = true) =
-        GeminiApiManager({ online }, "http://127.0.0.1:${server.address.port}/v1beta", 3000, 5000, listOf(1L, 1L))
+        GeminiApiManager({ online }, "http://127.0.0.1:${server.port}/v1beta", 3000, 5000, listOf(1L, 1L))
 
     @Before
     fun start() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { ex ->
-            val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
-            val req = Req(ex.requestMethod, ex.requestURI.path, ex.requestURI.rawQuery, ex.requestHeaders.getFirst("x-goog-api-key"), body)
+        server = MiniServer { method, path, query, key, body ->
+            val req = Req(method, path, query, key, body)
             seen.add(req)
-            val (code, text) = handler(req)
-            val bytes = text.toByteArray()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(code, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
+            handler(req)
         }
-        server.start()
     }
 
     @After
-    fun stop() = server.stop(0)
+    fun stop() = server.stop()
 
     private fun ok(text: String) = Pair(200, """{"candidates":[{"content":{"parts":[{"text":${MiniJson.stringify(text)}}]},"finishReason":"STOP"}]}""")
 
@@ -107,10 +103,10 @@ class GeminiApiManagerTest {
     fun offlineAndUnreachableAreReported() = runBlocking {
         val off = api(online = false).listModels("k") as GeminiResult.Err
         assertEquals(GeminiErrorKind.NO_NETWORK, off.error.kind)
-        server.stop(0)
+        server.stop()
         val dead = api().listModels("k") as GeminiResult.Err
         assertEquals(GeminiErrorKind.NO_NETWORK, dead.error.kind)
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).also { it.start() } // so @After works
+        server = MiniServer { _, _, _, _, _ -> Pair(404, "{}") } // so @After works
     }
 
     @Test
@@ -186,5 +182,79 @@ class GeminiApiManagerTest {
     @Test(expected = IllegalArgumentException::class)
     fun plainHttpToRemoteHostIsRefused() {
         GeminiApiManager({ true }, "http://example.com/v1beta")
+    }
+}
+
+/**
+ * Tiny HTTP/1.1 server on a loopback socket. (com.sun.net.httpserver is not on the Android unit-test
+ * classpath, so a plain ServerSocket is used.) Starts listening as soon as it is constructed.
+ */
+private class MiniServer(private val onRequest: (String, String, String?, String?, String) -> Pair<Int, String>) {
+    private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val port: Int get() = socket.localPort
+
+    init {
+        Thread {
+            while (!socket.isClosed) {
+                val c = try {
+                    socket.accept()
+                } catch (e: Exception) {
+                    break
+                }
+                Thread { serve(c) }.apply { isDaemon = true }.start()
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    fun stop() {
+        try {
+            socket.close()
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun readLine(input: InputStream): String? {
+        val buf = ByteArrayOutputStream()
+        while (true) {
+            val b = input.read()
+            if (b < 0) return if (buf.size() == 0) null else buf.toString("ISO-8859-1")
+            if (b == '\n'.code) return buf.toString("ISO-8859-1").trimEnd('\r')
+            buf.write(b)
+        }
+    }
+
+    private fun serve(c: Socket) {
+        c.use {
+            val input = c.getInputStream()
+            val requestLine = readLine(input) ?: return
+            val parts = requestLine.split(" ")
+            val target = parts.getOrElse(1) { "/" }
+            val headers = HashMap<String, String>()
+            while (true) {
+                val line = readLine(input) ?: break
+                if (line.isEmpty()) break
+                val i = line.indexOf(':')
+                if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
+            }
+            val len = headers["content-length"]?.toIntOrNull() ?: 0
+            val body = ByteArray(len)
+            var read = 0
+            while (read < len) {
+                val n = input.read(body, read, len - read)
+                if (n < 0) break
+                read += n
+            }
+            val path = target.substringBefore('?')
+            val query = if (target.contains('?')) target.substringAfter('?') else null
+            val (code, text) = onRequest(parts[0], path, query, headers["x-goog-api-key"], String(body, 0, read, Charsets.UTF_8))
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            val out = c.getOutputStream()
+            out.write(
+                ("HTTP/1.1 $code X\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
+                    .toByteArray(Charsets.ISO_8859_1),
+            )
+            out.write(bytes)
+            out.flush()
+        }
     }
 }

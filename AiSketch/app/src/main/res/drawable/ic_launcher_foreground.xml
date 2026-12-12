@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- pencil body -->
+    <path
+        android:fillColor="@color/pencil_yellow"
+        android:pathData="M64,30 L78,44 L50,72 L36,58 Z" />
+    <!-- eraser end -->
+    <path
+        android:fillColor="#E58E8E"
+        android:pathData="M64,30 L68,26 Q72,24 76,28 L80,32 Q84,36 82,40 L78,44 Z" />
+    <!-- wood tip -->
+    <path
+        android:fillColor="@color/pencil_wood"
+        android:pathData="M36,58 L50,72 L32,78 Z" />
+    <!-- lead -->
+    <path
+        android:fillColor="@color/pencil_lead"
+        android:pathData="M32,78 L36.5,68.5 L41.5,73.5 Z" />
+    <!-- sketch line -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M30,84 Q44,88 56,82 T84,84" />
+</vector>

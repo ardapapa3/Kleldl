@@ -1,0 +1,53 @@
+name: Build AI Sketch (Android)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: AiSketch
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          build-root-directory: AiSketch
+
+      - name: Make wrapper executable
+        run: chmod +x gradlew
+
+      - name: Unit tests, debug and release APKs
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug assembleRelease
+
+      - name: Upload APKs
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AiSketch-apk
+          path: |
+            AiSketch/app/build/outputs/apk/debug/*.apk
+            AiSketch/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: AiSketch/app/build/reports/tests/
+          if-no-files-found: ignore

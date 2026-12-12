@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI Sketch</string>
+    <string name="drawing_page">Drawing page</string>
+    <string name="channel_overlay">Floating menu</string>
+    <string name="notif_title">AI Sketch floating menu is on</string>
+    <string name="notif_text">Tap the pencil button to draw. Use the actions below to hide or stop it.</string>
+    <string name="notif_action_toggle">Show / hide</string>
+    <string name="notif_action_stop">Stop</string>
+</resources>
